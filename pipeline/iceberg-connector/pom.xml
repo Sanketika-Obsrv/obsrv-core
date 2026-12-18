@@ -61,6 +61,12 @@
       <scope>runtime</scope>
     </dependency>
     <dependency>
+      <groupId>org.apache.iceberg</groupId>
+      <artifactId>iceberg-gcp-bundle</artifactId>
+      <version>${iceberg.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-client-api</artifactId>
       <version>${hadoop.version}</version>
@@ -136,6 +142,10 @@
             <artifactId>maven-failsafe-plugin</artifactId>
             <version>3.5.4</version>
             <configuration>
+              <!-- Garage accepts Content-MD5 but rejects the SDK's optional streaming checksum trailer. -->
+              <environmentVariables>
+                <AWS_REQUEST_CHECKSUM_CALCULATION>WHEN_REQUIRED</AWS_REQUEST_CHECKSUM_CALCULATION>
+              </environmentVariables>
               <systemPropertyVariables>
                 <org.slf4j.simpleLogger.defaultLogLevel>warn</org.slf4j.simpleLogger.defaultLogLevel>
               </systemPropertyVariables>

@@ -32,14 +32,10 @@ import org.junit.rules.TemporaryFolder;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
 import java.io.Closeable;
-import java.net.URI;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
-import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.s3.S3Client;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -60,7 +56,13 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.junit.Assert.*;
 
+@RunWith(Parameterized.class)
 public class IcebergWriterIT {
+    @Parameterized.Parameters(name = "{0}")
+    public static TestWarehouse[] warehouses() {
+        return TestWarehouse.values();
+    }
+
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private static final long MIDNIGHT = Instant.parse("2026-12-14T18:30:00Z").toEpochMilli();
     private static final String FIELDS = "{\"type\":\"struct\",\"fields\":[" +
@@ -70,22 +72,19 @@ public class IcebergWriterIT {
 
     private final PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:17");
     private final KafkaContainer kafka = new KafkaContainer("apache/kafka:3.9.1");
-    private final GenericContainer<?> s3 = new GenericContainer<>("pgsty/minio:RELEASE.2026-08-04T00-00-00Z")
-            .withEnv("MINIO_ROOT_USER", "iceberg-test")
-            .withEnv("MINIO_ROOT_PASSWORD", "iceberg-test-secret")
-            .withCommand("server", "/data").withExposedPorts(9000)
-            .waitingFor(Wait.forHttp("/minio/health/ready").forPort(9000));
-    @Rule public RuleChain infrastructure = RuleChain.outerRule(pg).around(kafka).around(s3);
+    private final TestWarehouse warehouse;
+    private final GenericContainer<?> store;
+    @Rule public final RuleChain infrastructure;
     private Config config;
 
+    public IcebergWriterIT(TestWarehouse warehouse) {
+        this.warehouse = warehouse;
+        this.store = warehouse.container();
+        this.infrastructure = RuleChain.outerRule(pg).around(kafka).around(store);
+    }
+
     @Before
-    public void createWarehouseAndRegistry() throws Exception {
-        String endpoint = "http://" + s3.getHost() + ":" + s3.getMappedPort(9000);
-        try (S3Client client = S3Client.builder().endpointOverride(URI.create(endpoint)).forcePathStyle(true)
-                .region(Region.US_EAST_1).credentialsProvider(StaticCredentialsProvider.create(
-                        AwsBasicCredentials.create("iceberg-test", "iceberg-test-secret"))).build()) {
-            client.createBucket(request -> request.bucket("obsrv-e2e"));
-        }
+    public void createRegistryAndTopics() throws Exception {
         seedRegistry(pg);
         String brokers = kafka.getBootstrapServers();
         try (Admin admin = Admin.create(Map.of("bootstrap.servers", brokers))) {
@@ -93,9 +92,9 @@ public class IcebergWriterIT {
             for (String name : List.of("orders", "archive", "failed")) {
                 topics.add(new NewTopic(name, 1, (short) 1));
             }
-            admin.createTopics(topics).all().get(20, TimeUnit.SECONDS);
+            admin.createTopics(topics).all().get(60, TimeUnit.SECONDS);
         }
-        config = config(pg, endpoint, brokers);
+        config = writerConfig(brokers);
     }
 
     private KafkaProducer<String, String> producer() {
@@ -112,7 +111,7 @@ public class IcebergWriterIT {
     }
 
     @Test(timeout = 240000)
-    public void appendsRoutedEventsToS3AndRestoresFromSavepoint() throws Exception {
+    public void appendsRoutedEventsAndRestoresFromSavepoint() throws Exception {
         try (KafkaProducer<String, String> producer = producer();
              KafkaConsumer<String, String> consumer = failureConsumer()) {
             send(producer, "orders", event(MIDNIGHT - 2, 90));
@@ -141,7 +140,7 @@ public class IcebergWriterIT {
                 Set<Integer> partitions = new HashSet<>();
                 try (CloseableIterable<FileScanTask> files = orders.newScan().planFiles()) {
                     for (FileScanTask file : files) {
-                        assertTrue(file.file().location().startsWith("s3://obsrv-e2e/"));
+                        assertTrue(file.file().location().startsWith(warehouse.location + "/"));
                         partitions.add(file.file().partition().get(0, Integer.class));
                     }
                 }
@@ -194,12 +193,12 @@ public class IcebergWriterIT {
                 assertNull(orders.currentSnapshot());
                 String path = temporary.newFolder("outage-savepoint").toURI().toString();
                 CompletableFuture<String> savepoint;
-                s3.getDockerClient().pauseContainerCmd(s3.getContainerId()).exec();
+                store.getDockerClient().pauseContainerCmd(store.getContainerId()).exec();
                 try {
                     savepoint = job.triggerSavepoint(path, SavepointFormatType.CANONICAL);
                     assertThrows(TimeoutException.class, () -> savepoint.get(4, TimeUnit.SECONDS));
                 } finally {
-                    s3.getDockerClient().unpauseContainerCmd(s3.getContainerId()).exec();
+                    store.getDockerClient().unpauseContainerCmd(store.getContainerId()).exec();
                 }
                 savepoint.get(45, TimeUnit.SECONDS);
                 Set<List<Object>> committed = new HashSet<>();
@@ -263,7 +262,7 @@ public class IcebergWriterIT {
         throw new AssertionError("Timed out waiting for " + count + " rows in " + table.name());
     }
 
-    private static Config config(PostgreSQLContainer<?> pg, String endpoint, String brokers) {
+    private Config writerConfig(String brokers) {
         Map<String, Object> properties = new HashMap<>();
         properties.put("task.checkpointing.interval", 1000);
         properties.put("registry.url", pg.getJdbcUrl());
@@ -276,12 +275,9 @@ public class IcebergWriterIT {
         properties.put(prefix + "uri", pg.getJdbcUrl());
         properties.put(prefix + "jdbc.user", pg.getUsername());
         properties.put(prefix + "jdbc.password", pg.getPassword());
-        properties.put(prefix + "warehouse", "s3://obsrv-e2e/warehouse");
-        properties.put(prefix + "client.region", "us-east-1");
-        properties.put(prefix + "s3.endpoint", endpoint);
-        properties.put(prefix + "s3.path-style-access", "true");
-        properties.put(prefix + "s3.access-key-id", "iceberg-test");
-        properties.put(prefix + "s3.secret-access-key", "iceberg-test-secret");
+        properties.put(prefix + "warehouse", warehouse.location);
+        String endpoint = "http://" + store.getHost() + ":" + store.getMappedPort(warehouse.port);
+        warehouse.properties(endpoint).forEach((key, value) -> properties.put(prefix + key, value));
         return ConfigFactory.parseMap(properties).withFallback(ConfigFactory.parseResources("iceberg-writer.conf")).resolve();
     }
 

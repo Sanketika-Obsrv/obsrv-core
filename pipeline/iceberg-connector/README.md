@@ -35,7 +35,7 @@ Configure `iceberg.sync-timezone` to match the backup day boundary. It defaults 
 
 ## Run the job
 
-Use the `iceberg-connector-image` Docker target. The image includes the job in `/opt/flink/usrlib` and the Kafka connector, Iceberg runtime and S3 client in `/opt/flink/lib`. For a local Flink 1.20.5 distribution, package the module and install the contents of `target/dependency/` into the distribution’s `lib/` before starting the cluster.
+Use the `iceberg-connector-image` Docker target. The image includes the job in `/opt/flink/usrlib` and the Kafka connector, Iceberg runtime and both the S3 and GCS clients in `/opt/flink/lib`. For a local Flink 1.20.5 distribution, package the module and install the contents of `target/dependency/` into the distribution’s `lib/` before starting the cluster.
 
 The job takes a HOCON file. Include the deployment’s base configuration for Kafka, PostgreSQL and checkpoint settings. Configure the Iceberg catalog properties for the warehouse. The following configuration uses a REST catalog.
 
@@ -48,7 +48,32 @@ iceberg.catalog.properties {
 }
 ```
 
-The default catalog is REST with S3FileIO. The AWS SDK obtains object-store credentials from the deployment’s provider chain. For S3-compatible services, set `"s3.endpoint"`, `"s3.path-style-access"` and `"client.region"` under `iceberg.catalog.properties`. The test exercises a PostgreSQL JDBC Iceberg catalog with MinIO.
+### Choose warehouse storage
+
+The catalog decides where a table lives. The writer uses Iceberg’s `ResolvingFileIO` to select a client from each file’s URI. For a REST catalog, configure the storage location on the catalog server and use the warehouse name it expects. For a JDBC catalog, set `iceberg.catalog.properties.warehouse` directly to the storage URI. [Iceberg FileIO](https://iceberg.apache.org/javadoc/1.10.2/org/apache/iceberg/io/ResolvingFileIO.html)
+
+| Storage | Example table warehouse | Writer configuration |
+| --- | --- | --- |
+| Amazon S3 | `s3://analytics-prod/warehouse` | Use the workload’s AWS credentials and bucket region. [Iceberg AWS configuration](https://iceberg.apache.org/docs/1.10.2/aws/) |
+| Garage | `s3://obsrv/warehouse` | Set the S3 endpoint, Garage region and path-style access as shown below. Give the writer a Garage key with read and write access to the bucket. [Garage S3 configuration](https://garagehq.deuxfleurs.fr/documentation/quick-start/) |
+| Google Cloud Storage | `gs://analytics-prod/warehouse` | Give the Flink workload access to the bucket using Application Default Credentials. [Google authentication](https://cloud.google.com/docs/authentication/application-default-credentials) |
+
+For Garage, add these properties to the job configuration and supply the key through the AWS credential provider chain, for example with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the Flink deployment. Match the region to Garage’s `s3_region`.
+
+```hocon
+iceberg.catalog.properties {
+  "s3.endpoint" = "https://garage.example.org"
+  "client.region" = "garage"
+  "s3.path-style-access" = true
+  "s3.checksum-enabled" = true
+}
+```
+
+On Flink processes writing to Garage, set `AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED`. The bundled AWS SDK otherwise sends an optional streaming checksum that Garage 2.6 rejects on upload. The Iceberg checksum setting above supplies Content-MD5. For Amazon S3, keep the AWS SDK's default checksum behavior. [AWS SDK checksum settings](https://docs.aws.amazon.com/sdkref/latest/guide/feature-dataintegrity.html)
+
+For another storage service with an Iceberg-compatible `FileIO`, install its implementation and client dependencies in the Flink image and set `iceberg.catalog.properties.io-impl` to the implementation class. Flink checkpoint storage is configured separately from the Iceberg warehouse.
+
+### Submit the job
 
 ```sh
 flink run -c org.sunbird.obsrv.iceberg.IcebergWriter \
@@ -66,4 +91,4 @@ Run the connector suite with JDK 11 and Docker available.
 mvn -pl pipeline/iceberg-connector -Pe2e verify
 ```
 
-The end-to-end tests start Kafka, PostgreSQL, MinIO and a local Flink cluster. They read committed Iceberg rows, check partitions across midnight, find a malformed record by its Kafka offset, restore from a savepoint and interrupt object storage during a commit.
+The end-to-end tests run against Garage over S3 and against a GCS API emulator using the native GCS client. Each run starts Kafka, PostgreSQL and a local Flink cluster, reads committed Iceberg rows, verifies daily partitions and rejected Kafka offsets, restores from a savepoint and interrupts storage during a write.

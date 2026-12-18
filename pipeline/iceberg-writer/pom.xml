@@ -7,7 +7,7 @@
     <version>1.0</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
-  <artifactId>iceberg-connector</artifactId>
+  <artifactId>iceberg-writer</artifactId>
   <version>1.0.0</version>
   <properties>
     <flink.version>1.20.5</flink.version>

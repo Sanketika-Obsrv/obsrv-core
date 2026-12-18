@@ -47,4 +47,4 @@ Keep the full sync timestamp alongside the daily partition and business key. Two
 3. For a dataset accepting updates, ingest two changes for one key on Monday and a third on Tuesday. Verify all three accepted entries retain their key and full sync timestamp, with two rows in Monday’s partition and one in Tuesday’s.
 4. Temporarily interrupt storage access. Verify the writer catches up after service returns and committed rows have the expected counts and values.
 
-The [connector end-to-end tests](../pipeline/iceberg-connector/src/test/java/org/sunbird/obsrv/iceberg/IcebergWriterIT.java) exercise these cases using Kafka, PostgreSQL and Flink with both Garage and a GCS emulator. The pipeline and Helm findings above come from source and chart inspection.
+The [writer end-to-end tests](../pipeline/iceberg-writer/src/test/java/org/sunbird/obsrv/iceberg/IcebergWriterIT.java) exercise these cases using Kafka, PostgreSQL and Flink with both Garage and a GCS emulator. The pipeline and Helm findings above come from source and chart inspection.

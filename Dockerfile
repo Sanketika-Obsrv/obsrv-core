@@ -36,8 +36,8 @@ RUN --mount=type=cache,target=/root/.m2,id=obsrv-core-m2 mvn clean package -Dski
 FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/maven:3.9.4-eclipse-temurin-11-focal AS build-iceberg
 WORKDIR /app
 COPY pom.xml ./
-COPY pipeline/iceberg-connector pipeline/iceberg-connector
-RUN --mount=type=cache,target=/root/.m2,id=obsrv-core-m2 mvn -DskipTests package -f pipeline/iceberg-connector/pom.xml
+COPY pipeline/iceberg-writer pipeline/iceberg-writer
+RUN --mount=type=cache,target=/root/.m2,id=obsrv-core-m2 mvn -DskipTests package -f pipeline/iceberg-writer/pom.xml
 
 # ---- download-hudi-plugins: extra JARs for hudi-connector's S3/GCS plugin classloaders -------
 # Not produced by the maven build above - flink-shaded-hadoop-2-uber, flink-gs-fs-hadoop and
@@ -240,9 +240,9 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 FROM connector-runtime AS cache-indexer-image
 COPY --from=build-pipeline --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/cache-indexer/target/cache-indexer-1.0.0.jar ${FLINK_HOME}/usrlib/
 
-FROM connector-runtime AS iceberg-connector-image
-COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-connector/target/dependency/ ${FLINK_HOME}/lib/
-COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-connector/target/iceberg-connector-1.0.0.jar ${FLINK_HOME}/usrlib/
+FROM connector-runtime AS iceberg-writer-image
+COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-writer/target/dependency/ ${FLINK_HOME}/lib/
+COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-writer/target/iceberg-writer-1.0.0.jar ${FLINK_HOME}/usrlib/
 
 # =============================================================================
 # lakehouse-connector runtime (DHI debian/glibc JDK 11 — has bash + coreutils)

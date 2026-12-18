@@ -35,7 +35,7 @@ Configure `iceberg.sync-timezone` to match the backup day boundary. It defaults 
 
 ## Run the job
 
-Use the `iceberg-connector-image` Docker target. The image includes the job in `/opt/flink/usrlib` and the Kafka connector, Iceberg runtime and both the S3 and GCS clients in `/opt/flink/lib`. For a local Flink 1.20.5 distribution, package the module and install the contents of `target/dependency/` into the distribution’s `lib/` before starting the cluster.
+Use the `iceberg-writer-image` Docker target. The image includes the job in `/opt/flink/usrlib` and the Kafka connector, Iceberg runtime and both the S3 and GCS clients in `/opt/flink/lib`. For a local Flink 1.20.5 distribution, package the module and install the contents of `target/dependency/` into the distribution’s `lib/` before starting the cluster.
 
 The job takes a HOCON file. Include the deployment’s base configuration for Kafka, PostgreSQL and checkpoint settings. Configure the Iceberg catalog properties for the warehouse. The following configuration uses a REST catalog.
 
@@ -77,7 +77,7 @@ For another storage service with an Iceberg-compatible `FileIO`, install its imp
 
 ```sh
 flink run -c org.sunbird.obsrv.iceberg.IcebergWriter \
-  /opt/flink/usrlib/iceberg-connector-1.0.0.jar \
+  /opt/flink/usrlib/iceberg-writer-1.0.0.jar \
   --config.file.path /data/flink/conf/iceberg.conf
 ```
 
@@ -85,10 +85,10 @@ Malformed records go to `kafka.output.failed.topic` with dataset, routed partiti
 
 ## Verify
 
-Run the connector suite with JDK 11 and Docker available.
+Run the writer suite with JDK 11 and Docker available.
 
 ```sh
-mvn -pl pipeline/iceberg-connector -Pe2e verify
+mvn -pl pipeline/iceberg-writer -Pe2e verify
 ```
 
 The end-to-end tests run against Garage over S3 and against a GCS API emulator using the native GCS client. Each run starts Kafka, PostgreSQL and a local Flink cluster, reads committed Iceberg rows, verifies daily partitions and rejected Kafka offsets, restores from a savepoint and interrupts storage during a write.

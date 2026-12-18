@@ -106,7 +106,7 @@ jobs:
           command: mvn -pl pipeline/cache-indexer test
 
       - name: Iceberg writer end-to-end tests
-        run: mvn -pl pipeline/iceberg-connector -Pe2e verify
+        run: mvn -pl pipeline/iceberg-writer -Pe2e verify
 
       # Not MiniCluster-based - no retry needed, a failure here is a real failure.
       - name: Test remaining modules

@@ -28,6 +28,7 @@
 		<module>cache-indexer</module>
 		<module>preprocessor</module>
 		<module>hudi-connector</module>
+		<module>iceberg-writer</module>
 	</modules>
 
 	<properties>

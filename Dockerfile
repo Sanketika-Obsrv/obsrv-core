@@ -33,6 +33,12 @@ COPY --from=build-core /app/pom.xml /app/pom.xml
 COPY . /app
 RUN --mount=type=cache,target=/root/.m2,id=obsrv-core-m2 mvn clean package -DskipTests -f /app/pipeline/pom.xml
 
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/maven:3.9.4-eclipse-temurin-11-focal AS build-iceberg
+WORKDIR /app
+COPY pom.xml ./
+COPY pipeline/iceberg-connector pipeline/iceberg-connector
+RUN --mount=type=cache,target=/root/.m2,id=obsrv-core-m2 mvn -DskipTests package -f pipeline/iceberg-connector/pom.xml
+
 # ---- download-hudi-plugins: extra JARs for hudi-connector's S3/GCS plugin classloaders -------
 # Not produced by the maven build above - flink-shaded-hadoop-2-uber, flink-gs-fs-hadoop and
 # gcs-connector are pre-built artifacts pulled straight from Maven Central, decoupled from the
@@ -216,21 +222,27 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD bash -c "pgrep -f org.apache.flink >/dev/null || java -version >/dev/null 2>&1 || exit 1"
 
 # =============================================================================
-# cache-indexer runtime
+# Flink runtime for the cache indexer and Iceberg writer
 # =============================================================================
-FROM dhi.io/eclipse-temurin:11-jdk-debian13-dev AS cache-indexer-image
+FROM dhi.io/eclipse-temurin:11-jdk-debian13-dev AS connector-runtime
 ARG FLINK_UID
 ENV FLINK_HOME=/opt/flink
 ENV PATH="${FLINK_HOME}/bin:${PATH}"
 USER 0
 COPY --from=flink-dist --chown=${FLINK_UID}:${FLINK_UID} /opt/flink /opt/flink
-COPY --from=build-pipeline --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/cache-indexer/target/cache-indexer-1.0.0.jar ${FLINK_HOME}/usrlib/
 RUN printf 'flink:x:%s:%s:flink:/opt/flink:/bin/bash\n' "${FLINK_UID}" "${FLINK_UID}" >> /etc/passwd \
     && printf 'flink:x:%s:\n' "${FLINK_UID}" >> /etc/group
 USER ${FLINK_UID}:${FLINK_UID}
 WORKDIR ${FLINK_HOME}
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD bash -c "pgrep -f org.apache.flink >/dev/null || java -version >/dev/null 2>&1 || exit 1"
+
+FROM connector-runtime AS cache-indexer-image
+COPY --from=build-pipeline --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/cache-indexer/target/cache-indexer-1.0.0.jar ${FLINK_HOME}/usrlib/
+
+FROM connector-runtime AS iceberg-connector-image
+COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-connector/target/dependency/ ${FLINK_HOME}/lib/
+COPY --from=build-iceberg --chown=${FLINK_UID}:${FLINK_UID} /app/pipeline/iceberg-connector/target/iceberg-connector-1.0.0.jar ${FLINK_HOME}/usrlib/
 
 # =============================================================================
 # lakehouse-connector runtime (DHI debian/glibc JDK 11 — has bash + coreutils)

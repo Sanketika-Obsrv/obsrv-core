@@ -105,6 +105,9 @@ jobs:
           retry_wait_seconds: 10
           command: mvn -pl pipeline/cache-indexer test
 
+      - name: Iceberg writer end-to-end tests
+        run: mvn -pl pipeline/iceberg-connector -Pe2e verify
+
       # Not MiniCluster-based - no retry needed, a failure here is a real failure.
       - name: Test remaining modules
         run: mvn -pl dataset-registry,transformation-sdk,pipeline/hudi-connector test

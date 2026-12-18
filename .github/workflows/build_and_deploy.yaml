@@ -40,6 +40,9 @@ jobs:
           - image: "unified-pipeline"
             target: "unified-image"
             optional: false
+          - image: "iceberg-connector"
+            target: "iceberg-connector-image"
+            optional: true
           - image: "lakehouse-connector"
             target: "lakehouse-connector-image"
             optional: false
